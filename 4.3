@@ -1,0 +1,107 @@
+// Filename: server.js
+// To run: npm init -y && npm install express && node server.js
+
+const express = require('express');
+const app = express();
+const PORT = 3000;
+
+app.use(express.json());
+
+// In-memory seat and booking data
+let seats = [];
+const seatLocks = new Map(); // seatId -> { userId, expiresAt }
+const BOOKINGS = [];
+
+// Initialize 10 seats
+for (let i = 1; i <= 10; i++) {
+  seats.push({ id: i, status: 'available' }); // available | locked | booked
+}
+
+// Background job to release expired locks
+setInterval(() => {
+  const now = Date.now();
+  for (const [seatId, lock] of seatLocks.entries()) {
+    if (lock.expiresAt <= now) {
+      const seat = seats.find(s => s.id === parseInt(seatId));
+      if (seat && seat.status === 'locked') seat.status = 'available';
+      seatLocks.delete(seatId);
+      console.log(`⏰ Lock expired for seat ${seatId}`);
+    }
+  }
+}, 2000);
+
+// ----- API Routes -----
+
+// Home route
+app.get('/', (req, res) => {
+  res.send('🎟️ Concurrent Ticket Booking System with Seat Locking and Confirmation');
+});
+
+// View all seats
+app.get('/seats', (req, res) => {
+  res.json(seats);
+});
+
+// Lock a seat
+app.post('/lock', (req, res) => {
+  const { seatId, userId } = req.body;
+  const seat = seats.find(s => s.id === seatId);
+
+  if (!seat) return res.status(404).json({ message: 'Seat not found' });
+  if (seat.status === 'booked') return res.status(400).json({ message: 'Seat already booked' });
+
+  const existingLock = seatLocks.get(String(seatId));
+  if (existingLock && existingLock.userId !== userId)
+    return res.status(400).json({ message: 'Seat temporarily locked by another user' });
+
+  seat.status = 'locked';
+  seatLocks.set(String(seatId), {
+    userId,
+    expiresAt: Date.now() + 10 * 1000, // 10 seconds lock
+  });
+
+  res.json({ message: 'Seat locked for 10 seconds', seat });
+});
+
+// Confirm booking
+app.post('/confirm', (req, res) => {
+  const { seatId, userId } = req.body;
+  const seat = seats.find(s => s.id === seatId);
+
+  if (!seat) return res.status(404).json({ message: 'Seat not found' });
+  const lock = seatLocks.get(String(seatId));
+
+  if (!lock || lock.userId !== userId)
+    return res.status(400).json({ message: 'Seat not locked by this user' });
+
+  seat.status = 'booked';
+  BOOKINGS.push({ seatId, userId, time: new Date().toISOString() });
+  seatLocks.delete(String(seatId));
+
+  res.json({ message: '✅ Seat booked successfully!', booking: { seatId, userId } });
+});
+
+// Unlock a seat manually
+app.post('/unlock', (req, res) => {
+  const { seatId, userId } = req.body;
+  const lock = seatLocks.get(String(seatId));
+
+  if (!lock || lock.userId !== userId)
+    return res.status(400).json({ message: 'Seat not locked by this user' });
+
+  const seat = seats.find(s => s.id === seatId);
+  seat.status = 'available';
+  seatLocks.delete(String(seatId));
+
+  res.json({ message: 'Seat unlocked successfully' });
+});
+
+// View all confirmed bookings
+app.get('/bookings', (req, res) => {
+  res.json(BOOKINGS);
+});
+
+// Start the server
+app.listen(PORT, () => {
+  console.log(`🚀 Server running at http://localhost:${PORT}`);
+});
